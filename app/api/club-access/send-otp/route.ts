@@ -10,20 +10,71 @@ function generateOtp(): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clubId, userId, email } = await request.json()
-    if (!clubId || !userId || !email) {
-      return NextResponse.json({ error: "clubId, userId and email are required" }, { status: 400 })
+    const { clubId, clubName, userId, email } = await request.json()
+    if ((!clubId && !clubName) || !userId || !email) {
+      return NextResponse.json({ error: "Club identifier (id or name), userId, and email are required" }, { status: 400 })
     }
     if (!supabaseAdmin) {
       return NextResponse.json({ error: "Server not configured for OTP (missing service key)" }, { status: 500 })
     }
 
-    const { data: club, error: clubError } = await supabaseAdmin
-      .from("clubs")
-      .select("id, name")
-      .eq("id", clubId)
-      .single()
-    if (clubError || !club) return NextResponse.json({ error: "Club not found" }, { status: 404 })
+    // Resolve club by ID or name
+    let club: any = null
+    if (clubId) {
+      const { data, error } = await supabaseAdmin
+        .from("clubs")
+        .select("id, name, contact_email, created_by")
+        .eq("id", clubId)
+        .maybeSingle()
+      if (!error && data) club = data
+    }
+
+    if (!club && clubName) {
+      const { data, error } = await supabaseAdmin
+        .from("clubs")
+        .select("id, name, contact_email, created_by")
+        .ilike("name", clubName.trim())
+        .limit(1)
+        .maybeSingle()
+      if (!error && data) club = data
+    }
+
+    if (!club) {
+      return NextResponse.json({ error: `Club "${clubName || clubId}" not found` }, { status: 404 })
+    }
+
+    // Authorization check: User is creator, has admin membership, or provides matching official club email
+    const isCreator = club.created_by === userId
+    const isOfficialEmail = club.contact_email && club.contact_email.trim().toLowerCase() === email.trim().toLowerCase()
+
+    let hasAdminMembership = false
+    const { data: membership } = await supabaseAdmin
+      .from("club_memberships")
+      .select("role")
+      .eq("club_id", club.id)
+      .eq("user_id", userId)
+      .maybeSingle()
+
+    if (membership && (membership.role === "admin" || membership.role === "owner" || membership.role === "president")) {
+      hasAdminMembership = true
+    }
+
+    if (!isCreator && !isOfficialEmail && !hasAdminMembership) {
+      return NextResponse.json({ 
+        error: `No admin access found for club "${club.name}". Please ensure you are using the official club email or an admin account.` 
+      }, { status: 403 })
+    }
+
+    // If creator or authorized admin has missing membership, backfill/upsert it
+    if (isCreator && !hasAdminMembership) {
+      await supabaseAdmin.from("club_memberships").upsert({
+        user_id: userId,
+        club_id: club.id,
+        role: "admin",
+        is_owner: true,
+        verified_via_pin: true
+      }, { onConflict: "user_id,club_id" })
+    }
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
     let lastError: any = null
@@ -31,8 +82,8 @@ export async function POST(request: NextRequest) {
     for (let i = 0; i < 5; i++) {
       code = generateOtp()
       const { error: insertError } = await supabaseAdmin.from("club_access_otps").insert({
-        club_id: clubId,
-        sent_to_email: email,
+        club_id: club.id,
+        sent_to_email: email.trim(),
         code,
         user_id: userId,
         expires_at: expiresAt,
@@ -44,16 +95,28 @@ export async function POST(request: NextRequest) {
     }
     if (lastError) return NextResponse.json({ error: `Failed to create OTP: ${lastError.message || lastError}` }, { status: 500 })
 
-    if (!process.env.RESEND_API_KEY) return NextResponse.json({ success: true, message: "OTP generated (email not configured)" })
+    if (!process.env.RESEND_API_KEY) {
+      return NextResponse.json({ 
+        success: true, 
+        clubId: club.id, 
+        clubName: club.name, 
+        message: "OTP generated (email not configured)" 
+      })
+    }
 
     const { error: emailError } = await resend.emails.send({
       from: "Clunite <onboarding@resend.dev>",
-      to: email,
+      to: email.trim(),
       subject: `Your OTP to access ${club.name} organizer panel`,
       html: otpTemplate(club.name, code),
     })
     if (emailError) return NextResponse.json({ error: `Failed to send OTP email: ${emailError.message || emailError}` }, { status: 500 })
-    return NextResponse.json({ success: true })
+
+    return NextResponse.json({ 
+      success: true, 
+      clubId: club.id, 
+      clubName: club.name 
+    })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Unexpected error" }, { status: 500 })
   }
@@ -69,5 +132,3 @@ function otpTemplate(clubName: string, code: string) {
     </div>
   </body></html>`
 }
-
-

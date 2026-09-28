@@ -30,10 +30,43 @@ export async function POST(request: NextRequest) {
       .eq("id", otp.id)
     if (updateError) return NextResponse.json({ error: updateError.message || "Failed to mark OTP used" }, { status: 500 })
 
-    return NextResponse.json({ success: true })
+    // Fetch club info
+    const { data: club } = await supabaseAdmin
+      .from("clubs")
+      .select("id, name, created_by")
+      .eq("id", clubId)
+      .single()
+
+    const isOwner = club?.created_by === userId
+
+    // Universally guarantee admin membership upon successful OTP verification
+    const { error: membershipError } = await supabaseAdmin
+      .from("club_memberships")
+      .upsert({
+        user_id: userId,
+        club_id: clubId,
+        role: "admin",
+        is_owner: isOwner,
+        verified_via_pin: true
+      }, { onConflict: "user_id,club_id" })
+
+    if (membershipError) {
+      console.error("Failed to guarantee club membership:", membershipError)
+    }
+
+    // Ensure user role in users table is organizer
+    await supabaseAdmin
+      .from("users")
+      .update({ role: "organizer" })
+      .eq("id", userId)
+
+    return NextResponse.json({ 
+      success: true, 
+      clubId, 
+      clubName: club?.name,
+      isOwner 
+    })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "Unexpected error" }, { status: 500 })
   }
 }
-
-

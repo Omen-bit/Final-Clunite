@@ -26,7 +26,8 @@ export default function SelectClubPage() {
   const loadUserClubs = async () => {
     try {
       setLoading(true)
-      const { data, error } = await supabase
+      // 1. Fetch memberships where role is admin
+      const { data: memberships, error: membershipsError } = await supabase
         .from('club_memberships')
         .select(`
           *,
@@ -35,13 +36,37 @@ export default function SelectClubPage() {
         .eq('user_id', authUser!.id)
         .eq('role', 'admin')
 
-      if (error) throw error
+      // 2. Fetch clubs created by this user
+      const { data: createdClubs, error: createdClubsError } = await supabase
+        .from('clubs')
+        .select('*')
+        .eq('created_by', authUser!.id)
 
-      const userClubs = (data || []).map((m: any) => ({
-        ...m.club,
-        is_owner: m.is_owner
-      }))
+      if (membershipsError && createdClubsError) {
+        throw membershipsError || createdClubsError
+      }
 
+      const clubsMap = new Map<string, any>()
+
+      // Add from created clubs (inherent owner)
+      (createdClubs || []).forEach((c: any) => {
+        if (c && c.id) {
+          clubsMap.set(c.id, { ...c, is_owner: true })
+        }
+      })
+
+      // Add from memberships
+      (memberships || []).forEach((m: any) => {
+        if (m.club && m.club.id) {
+          const existing = clubsMap.get(m.club.id)
+          clubsMap.set(m.club.id, {
+            ...m.club,
+            is_owner: existing?.is_owner ?? m.is_owner ?? false
+          })
+        }
+      })
+
+      const userClubs = Array.from(clubsMap.values())
       setClubs(userClubs)
 
       // Auto-select first club and redirect immediately

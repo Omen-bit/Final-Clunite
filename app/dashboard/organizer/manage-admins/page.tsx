@@ -42,7 +42,7 @@ export default function ManageAdminsPage() {
       }
 
       // Load membership of current user
-      const { data: membership, error: membershipError } = await supabase
+      const { data: membership } = await supabase
         .from('club_memberships')
         .select(`
           *,
@@ -51,16 +51,32 @@ export default function ManageAdminsPage() {
         .eq('user_id', authUser!.id)
         .eq('club_id', storedClubId)
         .eq('role', 'admin')
-        .single()
+        .maybeSingle()
 
-      if (membershipError || !membership) {
-        toast.error('You are not an admin of this club')
-        router.push('/dashboard/organizer/host')
-        return
+      let activeClub = membership?.club || null
+      let isClubOwner = membership?.is_owner || false
+
+      if (!membership) {
+        // Fallback: Check if user is the club creator
+        const { data: club } = await supabase
+          .from('clubs')
+          .select('*')
+          .eq('id', storedClubId)
+          .eq('created_by', authUser!.id)
+          .maybeSingle()
+
+        if (club) {
+          activeClub = club
+          isClubOwner = true
+        } else {
+          toast.error('You are not an admin of this club')
+          router.push('/dashboard/organizer/host')
+          return
+        }
       }
 
-      setCurrentClub(membership.club)
-      setIsOwner(membership.is_owner || false)
+      setCurrentClub(activeClub)
+      setIsOwner(isClubOwner)
       
       // Load all admins for this club
       await loadClubAdmins(storedClubId)

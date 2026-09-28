@@ -51,48 +51,41 @@ export default function HostVerificationPage() {
         setIsSending(false)
         return
       }
-      
-      let resolvedClubId = null
-      
-      if (clubName) {
-        // Always prioritize the typed club name to resolve the correct club ID
-        const { data: memberships } = await supabase
-          .from('club_memberships')
-          .select('club_id, club:clubs(name)')
-          .eq('user_id', authUser.id)
-          .eq('role', 'admin')
-          
-        const match = (memberships || []).find(
-          (m: any) => (m.club?.name || '').toLowerCase() === clubName.trim().toLowerCase()
-        )
-        
-        if (!match) {
-          setError(`No admin access found for a club named "${clubName}"`)
-          setIsSending(false)
-          return
-        }
-        resolvedClubId = match.club_id
-        sessionStorage.setItem('selectedClubId', resolvedClubId)
-        sessionStorage.setItem('selectedClubName', clubName.trim())
-      } else {
-        // Fallback to session storage if input is empty
-        resolvedClubId = sessionStorage.getItem('selectedClubId')
-      }
 
-      if (!resolvedClubId) {
-        setError("Enter your club name or select a club first")
+      if (!clubEmail) {
+        setError("Please enter the club's official email")
         setIsSending(false)
         return
       }
+
+      // Stored or resolved club ID
+      let resolvedClubId = sessionStorage.getItem('selectedClubId')
+
+      // Call server endpoint directly which resolves by clubId or clubName securely
       const res = await fetch('/api/club-access/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clubId: resolvedClubId, userId: authUser.id, email: clubEmail })
+        body: JSON.stringify({
+          clubId: resolvedClubId,
+          clubName: clubName.trim(),
+          userId: authUser.id,
+          email: clubEmail.trim()
+        })
       })
+
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}))
-        throw new Error(j.error || 'Failed to send OTP')
+        throw new Error(data.error || 'Failed to send OTP')
       }
+
+      if (data.clubId) {
+        sessionStorage.setItem('selectedClubId', data.clubId)
+      }
+      if (data.clubName) {
+        sessionStorage.setItem('selectedClubName', data.clubName)
+        setClubName(data.clubName)
+      }
+
       toast.success('OTP sent to the official club email')
       setSecondsLeft(60)
     } catch (e: any) {
@@ -109,7 +102,7 @@ export default function HostVerificationPage() {
 
     try {
       if (!userEmail || otp.length !== 6) {
-        setError("Please enter the OTP")
+        setError("Please enter the 6-digit OTP")
         setIsSubmitting(false)
         return
       }
@@ -128,34 +121,24 @@ export default function HostVerificationPage() {
         return
       }
 
-      let clubId = null
-      let selectedName = clubName
+      let clubId = sessionStorage.getItem('selectedClubId')
+      let selectedName = clubName || sessionStorage.getItem('selectedClubName') || ''
 
-      if (clubName) {
-        // Resolve using the typed club name
-        const { data: memberships } = await supabase
-          .from('club_memberships')
-          .select('club_id, club:clubs(name)')
-          .eq('user_id', authUser.id)
-          .eq('role', 'admin')
-        
-        const match = (memberships || []).find(
-          (m: any) => (m.club?.name || '').toLowerCase() === clubName.trim().toLowerCase()
-        )
-        
-        if (!match) {
-          setError(`No admin access found for a club named "${clubName}"`)
-          setIsSubmitting(false)
-          return
+      // If clubId is not yet in sessionStorage, resolve via clubs table
+      if (!clubId && clubName) {
+        const { data: club } = await supabase
+          .from('clubs')
+          .select('id, name')
+          .ilike('name', clubName.trim())
+          .limit(1)
+          .maybeSingle()
+
+        if (club) {
+          clubId = club.id
+          selectedName = club.name
+          sessionStorage.setItem('selectedClubId', clubId)
+          sessionStorage.setItem('selectedClubName', selectedName)
         }
-        clubId = match.club_id
-        selectedName = match.club?.name || clubName
-        sessionStorage.setItem('selectedClubId', clubId)
-        sessionStorage.setItem('selectedClubName', selectedName)
-      } else {
-        // Fallback to session storage if input is empty
-        clubId = sessionStorage.getItem('selectedClubId')
-        selectedName = sessionStorage.getItem('selectedClubName') || ''
       }
 
       if (!clubId) {
@@ -164,33 +147,20 @@ export default function HostVerificationPage() {
         return
       }
 
-      // Verify OTP
+      // Verify OTP on server (this also guarantees admin membership in club_memberships)
       const res = await fetch('/api/club-access/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clubId, userId: authUser.id, code: otp })
       })
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}))
-        throw new Error(j.error || 'Verification failed')
-      }
 
-      // Ensure this user is an admin of that club
-      const { data: membership, error: membershipError } = await supabase
-        .from('club_memberships')
-        .select('*')
-        .eq('user_id', authUser.id)
-        .eq('club_id', clubId)
-        .eq('role', 'admin')
-        .single()
-      if (membershipError || !membership) {
-        setError("You are not an admin of this club")
-        setIsSubmitting(false)
-        return
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Verification failed')
       }
 
       sessionStorage.setItem('hostVerified', 'true')
-      toast.success(`Access granted for ${selectedName || 'club'}!`)
+      toast.success(`Access granted for ${data.clubName || selectedName || 'club'}!`)
       router.push('/dashboard/organizer/host')
 
     } catch (err: any) {
