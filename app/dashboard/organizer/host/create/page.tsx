@@ -318,12 +318,19 @@ export default function CreateEventPage() {
         throw new Error("You must be logged in to create an event")
       }
 
+      // The event belongs to the club's college
+      const { data: clubRow } = await supabase
+        .from("clubs")
+        .select("college")
+        .eq("id", selectedClubId as string)
+        .maybeSingle()
+
       // Prepare event data
       const eventData = {
         title: formData.title.trim(),
         description: formData.description.trim(),
         club_id: selectedClubId,
-        college: "Tech University",
+        college: clubRow?.college || "Not specified",
         category: formData.category,
         type: formData.type as any,
         mode: formData.mode as any,

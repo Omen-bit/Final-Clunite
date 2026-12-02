@@ -9,6 +9,7 @@ import {
   Settings,
   LogOut,
   Building2,
+  ShieldCheck,
   Calendar,
   ChevronLeft,
   ChevronRight,
@@ -46,6 +47,10 @@ const menuItems = [
     icon: Award,
   },
   { title: 'QR Code', url: '/dashboard/student/qr', icon: QrCode },
+];
+
+const adminItems = [
+  { title: 'Review Claims', url: '/dashboard/admin/claims', icon: ShieldCheck },
 ];
 
 export function AppSidebar() {
@@ -118,7 +123,7 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu className="space-y-1">
-              {menuItems.map((item) => {
+              {[...menuItems, ...(userData?.role === 'admin' ? adminItems : [])].map((item) => {
                 const active = pathname === item.url;
 
                 return (

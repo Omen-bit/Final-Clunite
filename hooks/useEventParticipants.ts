@@ -180,6 +180,16 @@ export function useEventParticipants(eventId: string) {
     }
   }
 
+  /** Reflect a status change made elsewhere (e.g. the check-in API) without refetching. */
+  const setRegistrationStatusLocal = (registrationId: string, newStatus: "registered" | "waitlisted" | "cancelled" | "attended") => {
+    setParticipants(prev =>
+      prev.map(participant => {
+        const pRegistrationId = participant.id.includes('_member_') ? participant.id.split('_member_')[0] : participant.id
+        return pRegistrationId === registrationId ? { ...participant, status: newStatus } : participant
+      })
+    )
+  }
+
   return {
     participants,
     eventDetails,
@@ -189,6 +199,7 @@ export function useEventParticipants(eventId: string) {
     getParticipantsByStatus,
     getParticipantStats,
     updateParticipantStatus,
+    setRegistrationStatusLocal,
   }
 }
 

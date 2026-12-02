@@ -1,5 +1,6 @@
 'use client';
 
+import { getClubInitials } from '@/lib/club-visuals'
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -7,7 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import { getUserFromDatabase } from '@/lib/sync-user';
 import { getUserAvatarUrl } from '@/lib/avatar-utils';
 import { supabase } from '@/lib/supabase';
-import { normalizeCollegeName, formatBranchName, getTier } from '@/app/dashboard/student/rank/page';
+import { normalizeCollegeName, formatBranchName, getTier } from '@/lib/rank-utils';
 import { cn } from '@/lib/utils';
 
 import {
@@ -979,7 +980,7 @@ export default function StudentDashboard() {
                           <img src={club.logo_url} alt={club.name} className="w-8 h-8 rounded-lg object-cover bg-white shrink-0" />
                         ) : (
                           <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 font-bold text-xs flex items-center justify-center shrink-0">
-                            {club.name.charAt(0)}
+                            {getClubInitials(club.name)}
                           </div>
                         )}
                         <span className="font-bold text-xs text-slate-900 truncate">{club.name}</span>

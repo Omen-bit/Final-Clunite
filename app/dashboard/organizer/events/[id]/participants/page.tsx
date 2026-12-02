@@ -32,6 +32,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import Link from "next/link"
 import { useEventParticipants } from "@/hooks/useEventParticipants"
+import { QrScanner } from "@/components/qr-scanner"
 
 export default function EventParticipantsPage() {
   const params = useParams()
@@ -47,7 +48,8 @@ export default function EventParticipantsPage() {
     error, 
     getParticipantsByStatus, 
     getParticipantStats,
-    updateParticipantStatus 
+    updateParticipantStatus,
+    setRegistrationStatusLocal
   } = useEventParticipants(eventId)
 
   const [isScannerOpen, setIsScannerOpen] = useState(false)
@@ -55,6 +57,7 @@ export default function EventParticipantsPage() {
   const [scanError, setScanError] = useState<string | null>(null)
   const [isScanning, setIsScanning] = useState(false)
   const [scanDuplicate, setScanDuplicate] = useState<string | null>(null)
+  const [manualCode, setManualCode] = useState('')
   const [scanLog, setScanLog] = useState<{ name: string; time: string; type: 'success' | 'error' | 'duplicate' }[]>([])
 
   // Web Audio sound helpers (no dependency)
@@ -91,160 +94,79 @@ export default function EventParticipantsPage() {
     }
   };
 
+  // Attendance is counted per registration (a team registration is one check-in)
   const checkedInCount = participants.filter(p => p.status === 'attended').length;
   const isProcessingRef = useRef(false);
 
-  useEffect(() => {
-    if (!isScannerOpen) return;
+  // Check a scanned (or typed) code in through the server, which verifies the code's signature and
+  // that the signed-in user may manage this event. Stable across renders so the camera never restarts.
+  const handleScan = async (decodedText: string) => {
+    const code = decodedText.trim();
+    if (!code || isProcessingRef.current) return;
+    isProcessingRef.current = true;
 
-    let html5QrcodeScanner: any = null;
-    const scriptId = 'html5-qrcode-script';
+    const now = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const log = (name: string, type: 'success' | 'error' | 'duplicate') =>
+      setScanLog(prev => [{ name, time: now, type }, ...prev.slice(0, 4)]);
+    let holdMs = 2000;
 
-    const startScanner = () => {
-      try {
-        const Html5QrcodeScanner = (window as any).Html5QrcodeScanner;
-        if (!Html5QrcodeScanner) {
-          console.error("Html5QrcodeScanner library not loaded on window");
-          return;
+    try {
+      const res = await fetch('/api/attendance/check-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventId, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data.ok) {
+        const label = data.teamName ? `${data.name} (${data.teamName})` : data.name;
+        if (data.result === 'checked_in') {
+          playBeep('success');
+          setScanResult(label);
+          setScanDuplicate(null);
+          setScanError(null);
+          log(label, 'success');
+          setRegistrationStatusLocal(data.registrationId, 'attended');
+        } else {
+          playBeep('duplicate');
+          setScanDuplicate(label);
+          setScanResult(null);
+          setScanError(null);
+          log(label, 'duplicate');
+          setRegistrationStatusLocal(data.registrationId, 'attended');
         }
-
-        html5QrcodeScanner = new Html5QrcodeScanner(
-          "qr-reader",
-          { fps: 10, qrbox: { width: 250, height: 250 } },
-          /* verbose= */ false
-        );
-
-        html5QrcodeScanner.render(
-          async (decodedText: string) => {
-            if (isProcessingRef.current) return;
-            isProcessingRef.current = true;
-
-            const now = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-            const processParticipant = async (participant: any) => {
-              if (participant.status === 'attended') {
-                playBeep('duplicate');
-                const dupMsg = `${participant.user?.full_name || 'Participant'}`;
-                setScanDuplicate(dupMsg);
-                setScanResult(null);
-                setScanError(null);
-                setScanLog(prev => [{ name: participant.user?.full_name || 'Participant', time: now, type: 'duplicate' }, ...prev.slice(0, 4)]);
-                setTimeout(() => {
-                  setScanDuplicate(null);
-                  isProcessingRef.current = false;
-                }, 2000);
-                return;
-              }
-
-              const res = await updateParticipantStatus(participant.id, 'attended');
-              if (res.success) {
-                playBeep('success');
-                const msg = `${participant.user?.full_name || 'Participant'}`;
-                setScanResult(msg);
-                setScanDuplicate(null);
-                setScanError(null);
-                setScanLog(prev => [{ name: participant.user?.full_name || 'Participant', time: now, type: 'success' }, ...prev.slice(0, 4)]);
-                setTimeout(() => {
-                  setScanResult(null);
-                  isProcessingRef.current = false;
-                }, 2000);
-              } else {
-                playBeep('error');
-                setScanError(`Database error: ${res.error || 'Check-in failed'}`);
-                setScanLog(prev => [{ name: 'DB Error', time: now, type: 'error' }, ...prev.slice(0, 4)]);
-                setTimeout(() => {
-                  setScanError(null);
-                  isProcessingRef.current = false;
-                }, 2500);
-              }
-            };
-
-            try {
-              let regId: string | null = null;
-              let userId: string | null = null;
-
-              if (decodedText.startsWith("clunite:reg:")) {
-                regId = decodedText.replace("clunite:reg:", "").trim();
-              } else if (decodedText.startsWith("clunite:profile:")) {
-                userId = decodedText.replace("clunite:profile:", "").trim();
-              } else if (decodedText.includes("http")) {
-                try {
-                  const url = new URL(decodedText);
-                  regId = url.searchParams.get("reg") || url.searchParams.get("id");
-                  userId = url.searchParams.get("user") || url.searchParams.get("userId");
-                } catch {
-                  regId = decodedText.trim();
-                }
-              } else {
-                regId = decodedText.trim();
-              }
-
-              let participant = participants.find(p => 
-                (regId && (p.id === regId || p.id.startsWith(`${regId}_`))) ||
-                (userId && p.user_id === userId)
-              );
-
-              // Supabase Live Fallback lookup if not preloaded in memory
-              if (!participant && (regId || userId)) {
-                let query = supabase.from("event_registrations").select("*, user:users(*)").eq("event_id", eventId);
-                if (regId) query = query.eq("id", regId);
-                else if (userId) query = query.eq("user_id", userId);
-
-                const { data: fallbackReg } = await query.maybeSingle();
-                if (fallbackReg) {
-                  participant = fallbackReg;
-                }
-              }
-
-              if (participant) {
-                await processParticipant(participant);
-              } else {
-                playBeep('error');
-                setScanError("QR Code not registered for this event.");
-                setScanLog(prev => [{ name: 'Unregistered QR', time: now, type: 'error' }, ...prev.slice(0, 4)]);
-                setTimeout(() => {
-                  setScanError(null);
-                  isProcessingRef.current = false;
-                }, 2500);
-              }
-            } catch (err: any) {
-              console.error("Scan processing error:", err);
-              playBeep('error');
-              setScanError("Failed to parse ticket data.");
-              setTimeout(() => {
-                setScanError(null);
-                isProcessingRef.current = false;
-              }, 2500);
-            }
-          },
-          (_errorMessage: string) => { /* quiet scan frames */ }
-        );
-        setIsScanning(true);
-      } catch (err: any) {
-        console.error("Scanner initialization error:", err);
-        setScanError(`Camera access error: ${err.message || err}`);
+      } else {
+        playBeep('error');
+        setScanError(data.error || 'Check-in failed. Try again.');
+        setScanResult(null);
+        setScanDuplicate(null);
+        log(data.code === 'forbidden' ? 'Not allowed' : 'Rejected code', 'error');
+        holdMs = 2500;
       }
-    };
-
-    if (!(window as any).Html5QrcodeScanner) {
-      const script = document.createElement('script');
-      script.id = scriptId;
-      script.src = 'https://unpkg.com/html5-qrcode';
-      script.async = true;
-      script.onload = () => { setTimeout(startScanner, 200); };
-      document.body.appendChild(script);
-    } else {
-      startScanner();
+    } catch {
+      playBeep('error');
+      setScanError('Couldn\'t reach the server. Check your connection.');
+      log('Network error', 'error');
+      holdMs = 2500;
     }
 
-    return () => {
-      if (html5QrcodeScanner) {
-        try { html5QrcodeScanner.clear().catch((err: any) => console.log("Clean error:", err)); } catch (e) { console.log("Cleanup error:", e); }
-      }
-      setIsScanning(false);
+    setTimeout(() => {
+      setScanResult(null);
+      setScanDuplicate(null);
+      setScanError(null);
       isProcessingRef.current = false;
-    };
-  }, [isScannerOpen, eventId, participants]);
+    }, holdMs);
+  };
+
+  const closeScanner = () => {
+    setIsScannerOpen(false);
+    setIsScanning(false);
+    setScanResult(null);
+    setScanError(null);
+    setScanDuplicate(null);
+    setManualCode('');
+    isProcessingRef.current = false;
+  };
 
   const stats = getParticipantStats()
   const isTeamEvent = eventDetails?.team_size !== 'solo'
@@ -1069,7 +991,7 @@ export default function EventParticipantsPage() {
                   <p className="text-indigo-100 text-[10px] font-medium">/ {participants.length} in</p>
                 </div>
                 <button
-                  onClick={() => { setIsScannerOpen(false); setScanResult(null); setScanError(null); setScanDuplicate(null); }}
+                  onClick={closeScanner}
                   className="text-white/70 hover:text-white text-2xl font-bold outline-none leading-none mt-1"
                 >
                   &times;
@@ -1121,7 +1043,11 @@ export default function EventParticipantsPage() {
               {/* Continuous Camera Viewfinder */}
               <div className="space-y-3">
                 <div className="overflow-hidden rounded-2xl border-2 border-dashed border-indigo-200 bg-slate-50 relative aspect-square max-w-[260px] mx-auto flex items-center justify-center shadow-inner">
-                  <div id="qr-reader" className="w-full h-full"></div>
+                  <QrScanner
+                    onDecode={handleScan}
+                    onReady={() => setIsScanning(true)}
+                    onError={(message) => { setScanError(message); setIsScanning(true); }}
+                  />
                   {!isScanning && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50">
                       <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
@@ -1132,6 +1058,23 @@ export default function EventParticipantsPage() {
                 <p className="text-center text-xs text-muted-foreground font-medium">
                   Continuous rapid mode active · Point camera at student ticket
                 </p>
+
+                {/* Manual entry: USB/Bluetooth scanners type the code, and it works if the camera doesn't */}
+                <form
+                  onSubmit={(e) => { e.preventDefault(); const v = manualCode; setManualCode(''); handleScan(v); }}
+                  className="flex items-center gap-2"
+                >
+                  <Input
+                    value={manualCode}
+                    onChange={(e) => setManualCode(e.target.value)}
+                    placeholder="Or paste or scan a ticket code"
+                    className="h-9 text-xs"
+                    autoComplete="off"
+                  />
+                  <Button type="submit" size="sm" variant="outline" className="rounded-xl text-xs font-bold">
+                    Check in
+                  </Button>
+                </form>
               </div>
 
               {/* Scan History Log */}

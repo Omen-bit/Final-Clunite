@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth-context';
 import { getUserFromDatabase } from '@/lib/sync-user';
 import { getUserAvatarUrl } from '@/lib/avatar-utils';
 import { supabase } from '@/lib/supabase';
+import { qrToDataUrl } from '@/lib/qr-encode';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +21,9 @@ export default function StudentQrPage() {
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState<any>(null);
   const [certificatesCount, setCertificatesCount] = useState<number>(0);
+  // Signed QR codes from the server (the old unsigned codes could be forged)
+  const [codes, setCodes] = useState<{ profile?: string; tickets: Record<string, string> }>({ tickets: {} });
+  const [codesError, setCodesError] = useState(false);
 
   useEffect(() => {
     if (authLoading) return;
@@ -46,7 +50,9 @@ export default function StudentQrPage() {
               id,
               title,
               start_date,
+              end_date,
               venue,
+              contact_info,
               club:clubs(name)
             )
           `)
@@ -57,6 +63,15 @@ export default function StudentQrPage() {
           console.error('Error fetching registrations:', error);
         } else {
           setTickets(regs || []);
+        }
+
+        // Signed QR codes for this student's tickets and profile badge
+        try {
+          const res = await fetch('/api/attendance/tickets', { cache: 'no-store' });
+          if (res.ok) setCodes(await res.json());
+          else setCodesError(true);
+        } catch {
+          setCodesError(true);
         }
 
         // Calculate certificates count for Student ID Badge
@@ -120,8 +135,11 @@ export default function StudentQrPage() {
   }
 
   const userDisplayName = userData?.full_name || 'Student';
-  const profileQrData = `clunite:profile:${userData?.id || authUser?.id}`;
-  const profileQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(profileQrData)}`;
+  const profileQrUrl = codes.profile ? qrToDataUrl(codes.profile, 250) : null;
+
+  // A ticket stops being scannable a day after the event ends
+  const eventEnded = (ev: any) =>
+    !!ev?.start_date && Date.now() > new Date(ev.end_date || ev.start_date).getTime() + 24 * 60 * 60 * 1000;
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] px-4 sm:px-8 py-6 space-y-6 sm:space-y-10">
@@ -245,14 +263,35 @@ export default function StudentQrPage() {
                              <p className="text-xs text-muted-foreground">Your QR ticket was scanned and verified at the event entrance.</p>
                            </div>
                          </div>
+                       ) : selectedTicket.status === 'waitlisted' ? (
+                         <div className="py-6 space-y-2">
+                           <h3 className="font-bold text-gray-900 text-lg">You&apos;re on the waitlist</h3>
+                           <p className="text-sm text-muted-foreground">Your entry QR appears here once a spot opens up.</p>
+                         </div>
+                       ) : eventEnded(selectedTicket.events) ? (
+                         <div className="py-6 space-y-2">
+                           <h3 className="font-bold text-gray-900 text-lg">This event has ended</h3>
+                           <p className="text-sm text-muted-foreground">Entry passes stop working a day after the event.</p>
+                         </div>
+                       ) : selectedTicket.events?.contact_info?.qr_enabled === false ? (
+                         <div className="py-6 space-y-2">
+                           <h3 className="font-bold text-gray-900 text-lg">No QR for this event</h3>
+                           <p className="text-sm text-muted-foreground">The organizer marks attendance manually. Just give your name at the entrance.</p>
+                         </div>
                        ) : (
                          <>
                            <div className="bg-slate-50 p-6 rounded-xl border border-dashed border-slate-200 inline-block">
-                             <img
-                               src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(`clunite:reg:${selectedTicket.id}`)}`}
-                               alt="Ticket QR Code"
-                               className="w-48 h-48 mx-auto"
-                             />
+                             {codes.tickets[selectedTicket.id] ? (
+                               <img
+                                 src={qrToDataUrl(codes.tickets[selectedTicket.id], 250)}
+                                 alt="Ticket QR Code"
+                                 className="w-48 h-48 mx-auto"
+                               />
+                             ) : (
+                               <div className="w-48 h-48 flex items-center justify-center text-xs text-muted-foreground px-4">
+                                 {codesError ? 'Couldn\'t load your QR code. Refresh the page to try again.' : <Loader2 className="h-5 w-5 animate-spin" />}
+                               </div>
+                             )}
                            </div>
                            <div className="space-y-2">
                              <div className="flex items-center justify-center gap-1.5 text-emerald-600 bg-emerald-50 w-fit mx-auto px-3 py-1 rounded-full text-xs font-semibold">
@@ -331,7 +370,13 @@ export default function StudentQrPage() {
               {/* Card Bottom - QR */}
               <div className="p-6 flex flex-col items-center gap-4 bg-white">
                 <div className="bg-slate-50 p-4 rounded-2xl border border-dashed border-slate-200 shadow-inner inline-block">
-                  <img src={profileQrUrl} alt="Profile QR Code" className="w-44 h-44 mx-auto block" />
+                  {profileQrUrl ? (
+                    <img src={profileQrUrl} alt="Profile QR Code" className="w-44 h-44 mx-auto block" />
+                  ) : (
+                    <div className="w-44 h-44 flex items-center justify-center text-xs text-muted-foreground px-4 text-center">
+                      {codesError ? 'Couldn\'t load your badge. Refresh to try again.' : <Loader2 className="h-5 w-5 animate-spin" />}
+                    </div>
+                  )}
                 </div>
                 <div className="text-center space-y-1">
                   <div className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full text-xs font-semibold border border-indigo-100">

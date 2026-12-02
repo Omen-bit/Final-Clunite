@@ -1,5 +1,7 @@
 'use client';
 
+import { Switch } from '@/components/ui/switch';
+import { getClubInitials } from '@/lib/club-visuals'
 import { useState, useEffect } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -35,137 +37,7 @@ import { useAuth } from '@/lib/auth-context';
 import { ALL_BRANCHES } from '@/lib/branches';
 import { toast } from 'sonner';
 
-/* ---------------- TIER LEVEL HELPERS ---------------- */
-export interface TierInfo {
-  name: string;
-  minXp: number;
-  maxXp: number;
-  badgeStyle: string;
-}
-
-export const TIERS: TierInfo[] = [
-  {
-    name: 'Explorer',
-    minXp: 0,
-    maxXp: 100,
-    badgeStyle: 'bg-slate-100 text-slate-700 border-slate-200',
-  },
-  {
-    name: 'Contender',
-    minXp: 101,
-    maxXp: 300,
-    badgeStyle: 'bg-blue-50 text-blue-700 border-blue-200',
-  },
-  {
-    name: 'Achiever',
-    minXp: 301,
-    maxXp: 600,
-    badgeStyle: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  },
-  {
-    name: 'Innovator',
-    minXp: 601,
-    maxXp: 1200,
-    badgeStyle: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  },
-  {
-    name: 'Champion',
-    minXp: 1201,
-    maxXp: 999999,
-    badgeStyle: 'bg-purple-50 text-purple-700 border-purple-200',
-  },
-];
-
-export function getTier(xp: number): TierInfo {
-  return TIERS.find((t) => xp >= t.minXp && xp <= t.maxXp) || TIERS[0];
-}
-
-export function getNextTier(xp: number): { nextTier: TierInfo | null; progressPercent: number; remainingXp: number } {
-  const currentTierIndex = TIERS.findIndex((t) => xp >= t.minXp && xp <= t.maxXp);
-  if (currentTierIndex === -1 || currentTierIndex === TIERS.length - 1) {
-    return { nextTier: null, progressPercent: 100, remainingXp: 0 };
-  }
-  const currentTier = TIERS[currentTierIndex];
-  const nextTier = TIERS[currentTierIndex + 1];
-  const range = nextTier.minXp - currentTier.minXp;
-  const progressInTier = Math.max(0, xp - currentTier.minXp);
-  const progressPercent = Math.min(100, Math.round((progressInTier / range) * 100));
-  const remainingXp = Math.max(0, nextTier.minXp - xp);
-  return { nextTier, progressPercent, remainingXp };
-}
-
-/* ---------------- NORMALIZATION HELPERS ---------------- */
-export function normalizeCollegeName(rawName: string | null | undefined): string | null {
-  if (!rawName) return null;
-  const trimmed = rawName.trim();
-  const lower = trimmed.toLowerCase();
-  
-  // Exclude invalid/dummy college names
-  if (
-    lower === 'unknown' ||
-    lower === 'not specified' ||
-    lower === 'null' ||
-    lower === 'undefined' ||
-    lower === 'none' ||
-    lower === 'your college' ||
-    trimmed === ''
-  ) {
-    return null;
-  }
-
-  // Canonical normalization for DKTE variants
-  if (lower.includes('dkte') || lower.includes('ichalkaranji') || lower.includes('dattajirao kadam')) {
-    return "DKTE Society's Textile & Engineering Institute, Ichalkaranji";
-  }
-
-  // Check exact match in verified COLLEGES list
-  const exactMatch = COLLEGES.find((c) => c.name.toLowerCase() === lower);
-  if (exactMatch) return exactMatch.name;
-
-  // Title case cleanup for all-uppercase or messy entries
-  if (trimmed === trimmed.toUpperCase() && trimmed.length > 5) {
-    return trimmed
-      .split(' ')
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-      .join(' ');
-  }
-
-  return trimmed;
-}
-
-export function formatBranchName(rawBranch: string | null | undefined): string {
-  if (!rawBranch) return 'General Engineering';
-  const trimmed = rawBranch.trim();
-  const lower = trimmed.toLowerCase();
-
-  if (lower === 'aids' || lower === 'ai-ds' || lower === 'ai & ds') {
-    return 'Artificial Intelligence & Data Science (AIDS)';
-  }
-  if (lower === 'aiml' || lower === 'ai-ml' || lower === 'ai & ml') {
-    return 'CSE (AI & ML)';
-  }
-  if (lower === 'cse' || lower === 'computer science' || lower === 'cs' || lower === 'comps') {
-    return 'Computer Science & Engineering';
-  }
-  if (lower === 'it' || lower === 'information technology') {
-    return 'Information Technology';
-  }
-  if (lower === 'mech' || lower === 'mechanical') {
-    return 'Mechanical Engineering';
-  }
-  if (lower === 'civil') {
-    return 'Civil Engineering';
-  }
-  if (lower === 'ece' || lower === 'electronics') {
-    return 'Electronics & Communication';
-  }
-
-  // Title-case single/multi-word branch
-  return trimmed
-    .split(' ')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(' ');
-}
+import { TIERS, getTier, getNextTier, normalizeCollegeName, formatBranchName, type TierInfo } from '@/lib/rank-utils';
 
 /* ---------------- INTERFACES ---------------- */
 interface ScoredStudent {
@@ -181,6 +53,7 @@ interface ScoredStudent {
   tier: TierInfo;
   isCurrentUser: boolean;
   isSameCollege: boolean;
+  isDemo: boolean;
   scoreBreakdown: {
     attendedCount: number;
     attendedPoints: number;
@@ -243,7 +116,21 @@ export default function RankLeaderboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Scored datasets
-  const [students, setStudents] = useState<ScoredStudent[]>([]);
+  const [rawStudents, setStudents] = useState<ScoredStudent[]>([]);
+  const [showDemo, setShowDemo] = useState(true);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('clunite.rank.showDemo') === 'false') setShowDemo(false);
+    } catch {}
+  }, []);
+
+  const toggleDemo = (next: boolean) => {
+    setShowDemo(next);
+    try {
+      localStorage.setItem('clunite.rank.showDemo', String(next));
+    } catch {}
+  };
   const [clubs, setClubs] = useState<ScoredClub[]>([]);
   const [colleges, setColleges] = useState<ScoredCollege[]>([]);
 
@@ -288,7 +175,7 @@ export default function RankLeaderboardPage() {
         { data: allMemberships },
         { data: allEvents },
       ] = await Promise.all([
-        supabase.from('users').select('id, full_name, college, branch, gender, avatar_url, role'),
+        supabase.from('users').select('id, full_name, college, branch, gender, avatar_url, role, bio'),
         supabase.from('clubs').select('*'),
         supabase.from('event_registrations').select('id, user_id, event_id, status'),
         (supabase as any).from('issued_certificates').select('id, user_id, recipient_email'),
@@ -357,6 +244,7 @@ export default function RankLeaderboardPage() {
             tier,
             isCurrentUser,
             isSameCollege,
+            isDemo: (u.bio || '').startsWith('Demo profile'),
             scoreBreakdown: {
               attendedCount: regInfo.attended,
               attendedPoints,
@@ -507,6 +395,10 @@ export default function RankLeaderboardPage() {
       setLoading(false);
     }
   }
+
+  // Demo (sample) profiles can be hidden; ranks are recalculated without them
+  const hasDemo = rawStudents.some((s) => s.isDemo);
+  const students = showDemo ? rawStudents : rawStudents.filter((s) => !s.isDemo);
 
   // Logged-in student standings
   const myStudentRankIndex = students.findIndex((s) => s.isCurrentUser);
@@ -824,6 +716,14 @@ export default function RankLeaderboardPage() {
               </Select>
             )}
 
+            {/* Demo profiles toggle (students track) */}
+            {activeTrack === 'students' && hasDemo && (
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+                <Switch checked={showDemo} onCheckedChange={toggleDemo} />
+                Show demo profiles
+              </label>
+            )}
+
             {/* Category Filter for clubs */}
             {activeTrack === 'clubs' && (
               <Select value={categoryFilter} onValueChange={(val) => setCategoryFilter(val)}>
@@ -1025,6 +925,11 @@ export default function RankLeaderboardPage() {
                                     YOU
                                   </Badge>
                                 )}
+                                {st.isDemo && (
+                                  <Badge className="bg-amber-100 text-amber-800 border-amber-200 font-bold text-[9px] px-1 py-0 h-4">
+                                    DEMO
+                                  </Badge>
+                                )}
                               </div>
                               <span className="text-[10px] text-slate-500 truncate block sm:hidden">
                                 {st.college} • {st.displayBranch}
@@ -1096,7 +1001,7 @@ export default function RankLeaderboardPage() {
                         />
                       ) : (
                         <div className="w-16 h-16 rounded-2xl mx-auto bg-slate-100 text-slate-700 font-bold text-xl flex items-center justify-center border border-slate-200">
-                          {filteredClubs[1].name.charAt(0)}
+                          {getClubInitials(filteredClubs[1].name)}
                         </div>
                       )}
                       <div>
@@ -1137,7 +1042,7 @@ export default function RankLeaderboardPage() {
                         />
                       ) : (
                         <div className="w-20 h-20 rounded-2xl mx-auto bg-amber-50 text-amber-800 font-extrabold text-2xl flex items-center justify-center border-2 border-amber-300">
-                          {filteredClubs[0].name.charAt(0)}
+                          {getClubInitials(filteredClubs[0].name)}
                         </div>
                       )}
                       <div>
@@ -1178,7 +1083,7 @@ export default function RankLeaderboardPage() {
                         />
                       ) : (
                         <div className="w-14 h-14 rounded-2xl mx-auto bg-slate-100 text-slate-700 font-bold text-lg flex items-center justify-center border border-slate-200">
-                          {filteredClubs[2].name.charAt(0)}
+                          {getClubInitials(filteredClubs[2].name)}
                         </div>
                       )}
                       <div>
@@ -1453,7 +1358,7 @@ export default function RankLeaderboardPage() {
                     />
                   ) : (
                     <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 font-bold text-lg flex items-center justify-center border border-indigo-100">
-                      {selectedClub.name.charAt(0)}
+                      {getClubInitials(selectedClub.name)}
                     </div>
                   )}
                   <div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { getClubInitials, getClubBanner } from '@/lib/club-visuals'
 import { useState, useEffect } from "react"
 import { useAuth } from "@/lib/auth-context"
 import { supabase } from "@/lib/supabase"
@@ -166,9 +167,10 @@ export default function SelectClubPage() {
                       <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
                     </>
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
-                      <div className="text-6xl font-bold text-white">
-                        {club.name.charAt(0)}
+                    <div className="w-full h-full relative flex items-center justify-center">
+                      <img src={getClubBanner(club)} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                      <div className="relative text-6xl font-bold text-white drop-shadow">
+                        {getClubInitials(club.name)}
                       </div>
                     </div>
                   )}

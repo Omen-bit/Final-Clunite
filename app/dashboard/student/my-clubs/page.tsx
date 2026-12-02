@@ -1,5 +1,6 @@
 'use client';
 
+import { getClubInitials } from '@/lib/club-visuals'
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -46,7 +47,7 @@ import { useEventsForClubIds } from '@/hooks/useEvents';
 import { useAuth } from '@/lib/auth-context';
 import { CollegeAutocomplete } from '@/components/college-autocomplete';
 import { supabase } from '@/lib/supabase';
-import { normalizeCollegeName } from '@/app/dashboard/student/rank/page';
+import { normalizeCollegeName } from '@/lib/rank-utils';
 import { toast } from 'sonner';
 
 export default function MyClubsPage() {
@@ -399,7 +400,7 @@ export default function MyClubsPage() {
                           />
                         ) : (
                           <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white font-extrabold text-xl flex items-center justify-center border-2 border-white shadow-md">
-                            {club.name.charAt(0)}
+                            {getClubInitials(club.name)}
                           </div>
                         )}
                       </div>
@@ -620,7 +621,7 @@ export default function MyClubsPage() {
                             />
                           ) : (
                             <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white font-black text-lg flex items-center justify-center border-2 border-white shadow-md">
-                              {club.name.charAt(0)}
+                              {getClubInitials(club.name)}
                             </div>
                           )}
                         </div>
@@ -747,7 +748,7 @@ export default function MyClubsPage() {
                           />
                         ) : (
                           <div className="w-13 h-13 rounded-2xl bg-slate-800 text-white font-extrabold text-lg flex items-center justify-center border-2 border-white shadow-md">
-                            {club.name.charAt(0)}
+                            {getClubInitials(club.name)}
                           </div>
                         )}
                       </div>
@@ -822,7 +823,7 @@ export default function MyClubsPage() {
                     />
                   ) : (
                     <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 font-extrabold text-xl flex items-center justify-center border border-indigo-100">
-                      {previewClub.name.charAt(0)}
+                      {getClubInitials(previewClub.name)}
                     </div>
                   )}
                   <div>

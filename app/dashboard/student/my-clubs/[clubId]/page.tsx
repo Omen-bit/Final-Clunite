@@ -1,5 +1,8 @@
 'use client';
 
+import { ClubClaimDialog } from '@/components/club-claim-dialog'
+import { getClubInitials, getClubBanner } from '@/lib/club-visuals'
+import { cn } from '@/lib/utils'
 import { useState, useEffect } from 'react';
 import {
   ArrowLeft,
@@ -49,7 +52,7 @@ import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { formatBranchName } from '@/app/dashboard/student/rank/page';
+import { formatBranchName } from '@/lib/rank-utils';
 
 interface ClubMemberItem {
   id: string;
@@ -242,13 +245,11 @@ export default function ClubProfilePage() {
       <div className="relative rounded-2xl bg-white border border-black/5 shadow-sm overflow-hidden">
         {/* Cover Background */}
         <div className="h-36 sm:h-48 w-full bg-gradient-to-r from-indigo-200/70 via-purple-100/50 to-slate-100 relative overflow-hidden">
-          {club.banner_url && (
-            <img
-              src={club.banner_url}
-              alt={club.name}
-              className="w-full h-full object-cover opacity-60"
-            />
-          )}
+          <img
+            src={getClubBanner(club)}
+            alt={club.name}
+            className={cn("w-full h-full object-cover", club.banner_url ? "opacity-60" : "opacity-90")}
+          />
           <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent" />
         </div>
 
@@ -266,7 +267,7 @@ export default function ClubProfilePage() {
                   />
                 ) : (
                   <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white font-black text-3xl sm:text-4xl flex items-center justify-center border-4 border-white shadow-md">
-                    {club.name.charAt(0)}
+                    {getClubInitials(club.name)}
                   </div>
                 )}
                 {club.is_verified && (
@@ -294,6 +295,7 @@ export default function ClubProfilePage() {
 
             {/* Membership Action Button */}
             <div className="flex items-center gap-2 shrink-0">
+              {!club.created_by && <ClubClaimDialog clubId={club.id} clubName={club.name} />}
               {isMember ? (
                 <div className="flex items-center gap-2">
                   <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow-none">

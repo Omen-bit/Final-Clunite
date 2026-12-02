@@ -1,5 +1,7 @@
 'use client';
 
+import { ClubClaimDialog } from '@/components/club-claim-dialog'
+import { getClubInitials, getClubBanner } from '@/lib/club-visuals'
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -417,7 +419,8 @@ export default function DiscoverClubsPage() {
                 className="border border-black/5 shadow-sm rounded-2xl bg-white hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col justify-between"
               >
                 <div>
-                  <div className="h-16 bg-gradient-to-r from-indigo-100/70 via-purple-50/50 to-slate-100 p-4 flex items-start justify-between">
+                  <div className="relative h-20 overflow-hidden p-4 flex items-start justify-between">
+                    <img src={getClubBanner(club)} alt="" className="absolute inset-0 w-full h-full object-cover" />
                     <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[10px] font-semibold capitalize">
                       {club.category || 'Technical'}
                     </Badge>
@@ -436,7 +439,7 @@ export default function DiscoverClubsPage() {
                         />
                       ) : (
                         <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white font-black text-lg flex items-center justify-center border-2 border-white shadow-md">
-                          {club.name.charAt(0)}
+                          {getClubInitials(club.name)}
                         </div>
                       )}
                     </div>
@@ -475,6 +478,17 @@ export default function DiscoverClubsPage() {
                     <span>View Hub</span>
                     <ExternalLink className="h-3 w-3" />
                   </Link>
+                  {!club.created_by && (
+                    <ClubClaimDialog
+                      clubId={club.id}
+                      clubName={club.name}
+                      trigger={
+                        <button className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                          Claim
+                        </button>
+                      }
+                    />
+                  )}
                   <Button
                     size="sm"
                     onClick={() => handleJoin(club.id, club.name)}

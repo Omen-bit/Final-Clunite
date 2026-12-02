@@ -59,7 +59,7 @@ export default function EventAnalyticsPage() {
             registration_data
           `)
           .eq("event_id", eventId)
-          .order("created_at", { ascending: true })
+          .order("registered_at", { ascending: true })
 
         if (regError) {
           console.error("Error fetching registrations:", regError)
@@ -71,14 +71,14 @@ export default function EventAnalyticsPage() {
         // Generate daily registrations from actual data
         const dailyRegistrationsMap = new Map<string, number>()
         if (regs.length > 0) {
-          const firstRegDate = new Date(regs[0].created_at)
+          const firstRegDate = new Date(regs[0].registered_at)
           const today = new Date()
           for (let d = new Date(firstRegDate); d <= today; d.setDate(d.getDate() + 1)) {
             const dateStr = d.toISOString().split("T")[0]
             dailyRegistrationsMap.set(dateStr, 0)
           }
           regs.forEach((reg) => {
-            const dateStr = new Date(reg.created_at).toISOString().split("T")[0]
+            const dateStr = new Date(reg.registered_at).toISOString().split("T")[0]
             const currentCount = dailyRegistrationsMap.get(dateStr) || 0
             dailyRegistrationsMap.set(dateStr, currentCount + 1)
           })
@@ -395,7 +395,7 @@ export default function EventAnalyticsPage() {
                     <tr key={registration.id} className={index % 2 === 0 ? "bg-gray-50" : "bg-white"}>
                       <td className="p-3">{registration.participant_name || "N/A"}</td>
                       <td className="p-3">{registration.participant_email || "N/A"}</td>
-                      <td className="p-3">{new Date(registration.created_at).toLocaleDateString()}</td>
+                      <td className="p-3">{new Date(registration.registered_at).toLocaleDateString()}</td>
                       <td className="p-3">
                         <Badge 
                           variant={

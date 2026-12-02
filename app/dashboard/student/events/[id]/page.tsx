@@ -1,5 +1,8 @@
 'use client';
 
+import { getClubInitials } from '@/lib/club-visuals'
+import { getEventImage } from '@/lib/event-banner'
+import { formatTimeLeft } from '@/lib/time-left'
 import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -329,6 +332,12 @@ export default function EventDetailsPage({
   const handleRegistration = async () => {
     if (!event) return;
 
+    if ((event as any).contact_info?.placeholder === true) {
+      setErrorMessage('Registration for this event has not opened yet.');
+      setRegistrationStatus('error');
+      return;
+    }
+
     if (isRegistered) {
       setErrorMessage('You are already registered for this event!');
       setRegistrationStatus('error');
@@ -625,7 +634,7 @@ export default function EventDetailsPage({
     return {
       level: 'low',
       color: 'text-green-600',
-      text: `${diffDays} days left`,
+      text: formatTimeLeft(diffDays),
     };
   };
 
@@ -755,7 +764,9 @@ export default function EventDetailsPage({
   }
 
   const urgency = getDeadlineUrgency(event.registration_deadline);
-  const isRegistrationOpen = urgency.level !== 'expired';
+  // Placeholder listings (seeded from a past edition) are not open for registration.
+  const isPlaceholder = (event as any).contact_info?.placeholder === true;
+  const isRegistrationOpen = urgency.level !== 'expired' && !isPlaceholder;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
@@ -839,7 +850,7 @@ export default function EventDetailsPage({
                   />
                 ) : (
                   <div className="w-5 h-5 rounded-md bg-indigo-100 text-indigo-700 font-bold text-[10px] flex items-center justify-center">
-                    {event.club.name.charAt(0)}
+                    {getClubInitials(event.club.name)}
                   </div>
                 )}
                 <span>Hosted by <strong className="text-slate-900 font-bold">{event.club.name}</strong></span>
@@ -867,10 +878,7 @@ export default function EventDetailsPage({
           {/* Event Poster Banner */}
           <div className="relative rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 shadow-xs h-48 sm:h-56 w-full group">
             <img
-              src={
-                event.image_url ||
-                `/placeholder.svg?height=400&width=800&query=${encodeURIComponent(event.title)}`
-              }
+              src={getEventImage(event)}
               alt={event.title}
               className="w-full h-full object-cover group-hover:scale-101 transition-transform duration-300"
             />
@@ -1126,7 +1134,7 @@ export default function EventDetailsPage({
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 font-extrabold flex items-center justify-center">
-                        {event.club.name.charAt(0)}
+                        {getClubInitials(event.club.name)}
                       </div>
                     )}
                     <div>
@@ -1238,8 +1246,17 @@ export default function EventDetailsPage({
                     disabled
                     className="w-full h-11 rounded-xl font-bold text-xs sm:text-sm bg-slate-100 text-slate-400 border border-slate-200 shadow-none"
                   >
-                    Registration Closed
+                    {isPlaceholder ? 'Registration Not Open Yet' : 'Registration Closed'}
                   </Button>
+                )}
+
+                {isPlaceholder && (
+                  <Alert className="border-amber-200 bg-amber-50 text-amber-800 text-xs py-2">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                    <AlertDescription>
+                      This is a placeholder based on the previous edition. The organizing club hasn't announced dates yet.
+                    </AlertDescription>
+                  </Alert>
                 )}
 
                 {/* Metrics Breakdown */}

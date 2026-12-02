@@ -1,5 +1,6 @@
 'use client';
 
+import { getClubInitials } from '@/lib/club-visuals'
 import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
@@ -37,6 +38,9 @@ import { supabase, type Event, type Club } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth-context';
 import { getUserFromDatabase } from '@/lib/sync-user';
 import { cn } from '@/lib/utils';
+import { getEventImage } from '@/lib/event-banner';
+import { formatTimeLeft } from '@/lib/time-left';
+import { normalizeCollegeName } from '@/lib/rank-utils';
 
 interface EventWithClub extends Event {
   club?: Club | null;
@@ -53,6 +57,16 @@ const avatarColors = [
 
 /* Helper to compute deadline & live status */
 function getEventStatusInfo(event: Event) {
+  // Placeholder listings are not open for registration yet: don't show a countdown.
+  if (isPlaceholderEvent(event)) {
+    return {
+      isLive: true,
+      statusLabel: 'Coming soon',
+      daysLeftText: 'Coming soon',
+      urgency: 'normal' as const,
+    };
+  }
+
   const now = new Date();
   const deadlineStr = event.registration_deadline || event.start_date;
 
@@ -98,10 +112,27 @@ function getEventStatusInfo(event: Event) {
     return {
       isLive: true,
       statusLabel: 'Live Now',
-      daysLeftText: `${diffDays} days left`,
+      daysLeftText: formatTimeLeft(diffDays),
       urgency: 'normal' as const,
     };
   }
+}
+
+/* District is not stored on events; derive it from the college name. */
+type Region = 'all' | 'kolhapur' | 'sangli';
+function getRegion(college: string): Exclude<Region, 'all'> | null {
+  const c = college.toLowerCase();
+  if (/(sangli|walwa|islampur|ashta|peth|miraj|vita|budhgaon)/.test(c)) return 'sangli';
+  if (/(kolhapur|ichalkaranji|warananagar|atigre|gadhinglaj|talsande|yadrav)/.test(c)) return 'kolhapur';
+  return null;
+}
+
+function isDemoEvent(event: Event) {
+  return (event.contact_info as any)?.demo === true;
+}
+
+function isPlaceholderEvent(event: Event) {
+  return (event.contact_info as any)?.placeholder === true;
 }
 
 export default function BrowseEventsPage() {
@@ -113,8 +144,9 @@ export default function BrowseEventsPage() {
 
   // Filters & State
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'closed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'closed'>('live');
   const [campusFilter, setCampusFilter] = useState<'all' | 'my_college' | 'inter_college'>('all');
+  const [region, setRegion] = useState<Region>('all');
   const [category, setCategory] = useState('all');
   const [type, setType] = useState('all');
   const [mode, setMode] = useState('all');
@@ -147,7 +179,7 @@ export default function BrowseEventsPage() {
           .limit(400),
       ]);
 
-      const loadedEvents = eventsRes.data || [];
+      const loadedEvents = (eventsRes.data || []).filter((e: any) => e.status !== 'draft');
       setEvents(loadedEvents);
 
       // Process Attendees
@@ -192,7 +224,12 @@ export default function BrowseEventsPage() {
     let result = events.filter((e) => {
       const statusInfo = getEventStatusInfo(e);
       const eventCollege = (e.college || e.club?.college || '').toLowerCase().trim();
-      const isMyCollege = userCollege && (eventCollege.includes(userCollege) || userCollege.includes(eventCollege));
+      const myCanonical = (normalizeCollegeName(userData?.college) || '').toLowerCase();
+      const eventCanonical = (normalizeCollegeName(e.college || e.club?.college) || '').toLowerCase();
+      const isMyCollege =
+        (!!myCanonical && !!eventCanonical && myCanonical === eventCanonical) ||
+        (!!userCollege && !!eventCollege &&
+          (eventCollege === userCollege || eventCollege.includes(userCollege) || userCollege.includes(eventCollege)));
 
       // Live / Closed Filter
       if (statusFilter === 'live' && !statusInfo.isLive) return false;
@@ -201,6 +238,9 @@ export default function BrowseEventsPage() {
       // Campus Filter
       if (campusFilter === 'my_college' && !isMyCollege) return false;
       if (campusFilter === 'inter_college' && isMyCollege) return false;
+
+      // Region
+      if (region !== 'all' && getRegion(eventCollege) !== region) return false;
 
       // Search
       const matchSearch =
@@ -234,19 +274,29 @@ export default function BrowseEventsPage() {
       if (sortBy === 'fee_asc') {
         return (Number(a.entry_fee) || 0) - (Number(b.entry_fee) || 0);
       }
-      // default: upcoming soonest
+      // default: live events soonest first, then past events newest first
+      const liveA = getEventStatusInfo(a).isLive;
+      const liveB = getEventStatusInfo(b).isLive;
+      if (liveA !== liveB) return liveA ? -1 : 1;
       const dateA = new Date(a.start_date).getTime();
       const dateB = new Date(b.start_date).getTime();
-      return dateA - dateB;
+      return liveA ? dateA - dateB : dateB - dateA;
     });
 
     return result;
-  }, [events, search, statusFilter, campusFilter, category, type, mode, sortBy, eventAttendees, userData]);
+  }, [events, search, statusFilter, campusFilter, region, category, type, mode, sortBy, eventAttendees, userData]);
+
+  const { liveCount, pastCount } = useMemo(() => {
+    let live = 0;
+    events.forEach((e) => { if (getEventStatusInfo(e).isLive) live += 1; });
+    return { liveCount: live, pastCount: events.length - live };
+  }, [events]);
 
   const handleResetFilters = () => {
     setSearch('');
-    setStatusFilter('all');
+    setStatusFilter('live');
     setCampusFilter('all');
+    setRegion('all');
     setCategory('all');
     setType('all');
     setMode('all');
@@ -255,8 +305,9 @@ export default function BrowseEventsPage() {
 
   const isFiltered =
     search !== '' ||
-    statusFilter !== 'all' ||
+    statusFilter !== 'live' ||
     campusFilter !== 'all' ||
+    region !== 'all' ||
     category !== 'all' ||
     type !== 'all' ||
     mode !== 'all' ||
@@ -297,10 +348,32 @@ export default function BrowseEventsPage() {
 
         <div className="relative z-10 flex items-center gap-3">
           <div className="bg-white/90 backdrop-blur rounded-xl border border-slate-200 px-4 py-2 text-center shadow-xs">
-            <p className="text-xs font-semibold text-slate-500">Available Events</p>
+            <p className="text-xs font-semibold text-slate-500">{statusFilter === 'closed' ? 'Past Events' : statusFilter === 'live' ? 'Open Now' : 'All Events'}</p>
             <p className="text-xl font-extrabold text-slate-900">{filteredEvents.length}</p>
           </div>
         </div>
+      </div>
+
+      {/* ================= LIVE / PAST TABS ================= */}
+      <div className="flex items-center gap-1 border-b border-slate-200">
+        {([
+          { key: 'live', label: 'Live', count: liveCount },
+          { key: 'closed', label: 'Past', count: pastCount },
+          { key: 'all', label: 'All', count: events.length },
+        ] as const).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setStatusFilter(t.key)}
+            className={cn(
+              'px-4 py-2.5 text-xs font-bold border-b-2 -mb-px transition-colors',
+              statusFilter === t.key
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            )}
+          >
+            {t.label} <span className="text-slate-400 font-semibold">({t.count})</span>
+          </button>
+        ))}
       </div>
 
       {/* ================= FILTER & SEARCH BAR ================= */}
@@ -341,15 +414,15 @@ export default function BrowseEventsPage() {
                 </SelectContent>
               </Select>
 
-              {/* Status (Live vs Closed) Dropdown */}
-              <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val)}>
+              {/* Region Dropdown */}
+              <Select value={region} onValueChange={(val: any) => setRegion(val)}>
                 <SelectTrigger className="w-[125px] h-10 rounded-xl text-xs font-semibold border-slate-200 bg-white">
-                  <SelectValue placeholder="Status" />
+                  <SelectValue placeholder="Region" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Events</SelectItem>
-                  <SelectItem value="live">Live & Open</SelectItem>
-                  <SelectItem value="closed">Closed / Past</SelectItem>
+                  <SelectItem value="all">All Regions</SelectItem>
+                  <SelectItem value="kolhapur">Kolhapur</SelectItem>
+                  <SelectItem value="sangli">Sangli</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -361,8 +434,13 @@ export default function BrowseEventsPage() {
                 <SelectContent>
                   <SelectItem value="all">All Categories</SelectItem>
                   <SelectItem value="Technology">Technology</SelectItem>
+                  <SelectItem value="Engineering">Engineering</SelectItem>
                   <SelectItem value="Cultural">Cultural</SelectItem>
                   <SelectItem value="Sports">Sports</SelectItem>
+                  <SelectItem value="Business">Business</SelectItem>
+                  <SelectItem value="Research">Research</SelectItem>
+                  <SelectItem value="Design">Design</SelectItem>
+                  <SelectItem value="Social">Social</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -443,16 +521,31 @@ export default function BrowseEventsPage() {
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
             <Search className="h-6 w-6" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">No Events Match Your Filters</h3>
+          <h3 className="text-base font-bold text-slate-900">
+            {statusFilter === 'live' && pastCount > 0 ? 'No Live Events Right Now' : 'No Events Match Your Filters'}
+          </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Try adjusting your search query, switching campus or live status, or clearing active filters.
+            {statusFilter === 'live' && pastCount > 0
+              ? 'Try another region or category, or browse past events to see what clubs here have run.'
+              : 'Try adjusting your search query, switching campus, or clearing active filters.'}
           </p>
-          <Button
-            onClick={handleResetFilters}
-            className="bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold mt-2"
-          >
-            Clear All Filters
-          </Button>
+          <div className="flex items-center justify-center gap-2 mt-2">
+            {statusFilter === 'live' && pastCount > 0 && (
+              <Button
+                onClick={() => setStatusFilter('closed')}
+                className="bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold"
+              >
+                Show Past Events
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={handleResetFilters}
+              className="rounded-xl text-xs font-bold"
+            >
+              Clear All Filters
+            </Button>
+          </div>
         </Card>
       ) : viewMode === 'grid' ? (
         /* ================= GRID VIEW ================= */
@@ -477,7 +570,7 @@ export default function BrowseEventsPage() {
                     {/* Event Banner Image Header */}
                     <div className="relative h-44 w-full overflow-hidden bg-slate-100">
                       <img
-                        src={event.image_url || '/placeholder.svg'}
+                        src={getEventImage(event)}
                         alt={event.title}
                         className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
@@ -502,6 +595,18 @@ export default function BrowseEventsPage() {
                           >
                             {event.mode || 'offline'}
                           </Badge>
+
+                          {isPlaceholderEvent(event) && (
+                            <Badge className="bg-amber-100 text-amber-800 border-none text-[10px] font-bold shadow-xs">
+                              Date to be confirmed
+                            </Badge>
+                          )}
+
+                          {isDemoEvent(event) && (
+                            <Badge className="bg-amber-100 text-amber-800 border-none text-[10px] font-bold shadow-xs">
+                              Sample data
+                            </Badge>
+                          )}
                         </div>
 
                         {/* Live / Days Left Badge */}
@@ -533,7 +638,7 @@ export default function BrowseEventsPage() {
                             />
                           ) : (
                             <div className="w-6 h-6 rounded-md bg-white/20 backdrop-blur text-white flex items-center justify-center font-bold text-[10px] shrink-0 border border-white/40">
-                              {event.club.name.charAt(0)}
+                              {getClubInitials(event.club.name)}
                             </div>
                           )}
                           <span className="text-xs font-semibold drop-shadow-sm truncate">{event.club.name}</span>
@@ -654,7 +759,7 @@ export default function BrowseEventsPage() {
                       {/* Image Thumbnail */}
                       <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl overflow-hidden bg-slate-100 shrink-0 relative">
                         <img
-                          src={event.image_url || '/placeholder.svg'}
+                          src={getEventImage(event)}
                           alt={event.title}
                           className="h-full w-full object-cover group-hover:scale-105 transition-transform"
                         />
@@ -681,6 +786,18 @@ export default function BrowseEventsPage() {
                           <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-semibold capitalize h-5.5 px-2 rounded-md leading-none inline-flex items-center">
                             {event.mode || 'offline'}
                           </Badge>
+
+                          {isPlaceholderEvent(event) && (
+                            <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px] font-bold h-5.5 px-2 rounded-md leading-none inline-flex items-center">
+                              Date to be confirmed
+                            </Badge>
+                          )}
+
+                          {isDemoEvent(event) && (
+                            <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px] font-bold h-5.5 px-2 rounded-md leading-none inline-flex items-center">
+                              Sample data
+                            </Badge>
+                          )}
 
                           {/* Aligned Fee & Prize badges */}
                           {event.entry_fee === 0 ? (
